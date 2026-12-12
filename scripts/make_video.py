@@ -18,6 +18,11 @@ def render_layers(row, signs):
     items = [(title, 78, pal["accent"])] + [(f"{i}. {s}", 58, pal["text"]) for i, s in enumerate(signs, 1)]
     # هوامش جانبية 150 وسفلية 420 لتفادي أزرار ريلز وتيك توك
     blocks, total = c.layout(items, font, 780, 1230)
+    px = blocks[1][1].size
+    if px < 40:
+        c.warn(f"النص كثير: حجم خط العلامات {px} بكسل فقط (المقروء 40 فأكثر). اختصر كل علامة إلى 6 كلمات تقريباً")
+    if px < int(c.CONFIG.get("min_sign_font_px", 0)):
+        raise c.RowError(f"الخط صغير ({px} بكسل)")
     y = 250 + random.choice([0, (1230 - total) // 2])
     c.OUT.mkdir(exist_ok=True)
     paths = []
@@ -206,7 +211,8 @@ def build(row, key, signs, layers, safe):
     print(f"✔ تم التحقق: {final.stat().st_size / 1e6:.2f} MB، {total} ثانية")
     return dict(kind="video", file=str(final), key=key, media=mid,
                 music=music[0] if music else "", music_reset=bool(music and music[3]),
-                title=row.get("عنوان النشر") or row["عنوان الفيديو"], description=row.get("الوصف", ""))
+                title=(row.get("عنوان النشر") if len(row.get("عنوان النشر", "")) <= 100 else "") or row["عنوان الفيديو"],
+                description=row.get("الوصف") or row.get("عنوان النشر", ""))
 
 
 def main():
@@ -216,7 +222,7 @@ def main():
         return 0
     technical_failure = False
     for row, key in rows[:6]:
-        signs = [row[k] for k in KEYS[1:] if row.get(k)]
+        signs = [c.strip_number(row[k]) for k in KEYS[1:] if row.get(k)]
         if len(signs) not in DURATIONS:
             c.warn(f"تخطيت صفا: عدد العلامات {len(signs)} (المطلوب 3 إلى 5)")
             continue
