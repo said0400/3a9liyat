@@ -9,6 +9,26 @@ VIVID = [((255, 214, 10), (20, 20, 20)), ((255, 87, 87), (255, 255, 255)), ((0, 
          ((124, 77, 255), (255, 255, 255))]
 
 
+def framed_photo(path):
+    """الصورة داخل إطار بلون الصورة الغالب (سمك الإطار من config: image_border_px)."""
+    b = max(0, int(c.CONFIG.get("image_border_px", 40)))
+    inner = (W - 2 * b, H - 2 * b)
+    photo = ImageOps.fit(ImageOps.exif_transpose(Image.open(path)).convert("RGB"), inner,
+                         method=Image.Resampling.LANCZOS, centering=(0.5, 0.4)).convert("RGBA")
+    tint = random.choice([(192, 21, 47), (21, 70, 192)])
+    photo = Image.alpha_composite(photo, Image.new("RGBA", inner, tint + (int(255 * c.CONFIG["tint_strength"]),)))
+    if not b:
+        return photo
+    color = c.dominant_color(photo)
+    canvas = Image.new("RGBA", (W, H), color + (255,))
+    mask = Image.new("L", inner, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, inner[0] - 1, inner[1] - 1), radius=30, fill=255)
+    canvas.paste(photo, (b, b), mask)
+    ImageDraw.Draw(canvas).rounded_rectangle((b - 3, b - 3, W - b + 2, H - b + 2), radius=33,
+                                             outline=c.lighten(color) + (255,), width=3)
+    return canvas
+
+
 def build(row, key, safe):
     text = row.get("نص الصورة", "")
     pal, layer = c.palette(), Image.new("RGBA", (W, H))
@@ -23,11 +43,7 @@ def build(row, key, safe):
         main, group = c.layout([(text, 82, pal["text"])], font, 900, 900)
     mid, path = ("fallback", c.gradient(W, H, c.OUT / "bg_fallback.jpg")) if safe \
         else c.fetch_media("image", row.get("كلمات البحث"))
-
-    img = ImageOps.fit(ImageOps.exif_transpose(Image.open(path)).convert("RGB"), (W, H),
-                       method=Image.Resampling.LANCZOS, centering=(0.5, 0.4)).convert("RGBA")
-    tint = random.choice([(192, 21, 47), (21, 70, 192)])
-    img = Image.alpha_composite(img, Image.new("RGBA", img.size, tint + (int(255 * c.CONFIG["tint_strength"]),)))
+    img = framed_photo(path)
 
     y = random.choice([120, (H - group) // 2, H - group - 160])
     if label:
@@ -56,9 +72,9 @@ def build(row, key, safe):
 
 
 def main():
-    rows = c.candidates("images.csv", "image", ["نص الصورة"])
+    rows = c.candidates("image", ["نص الصورة"])
     if not rows:
-        c.warn("لا توجد صفوف متاحة: كل الصفوف بلغت الحد الأقصى. أضف صفوفا جديدة إلى data/images.csv")
+        c.warn("لا توجد صفوف متاحة: كل الصفوف بلغت الحد الأقصى أو لا يوجد جدول صور في data")
         return 0
     technical_failure = False
     for row, key in rows[:6]:
