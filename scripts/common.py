@@ -14,7 +14,7 @@ FONTS = {
 }
 DEFAULTS = {"page_name": "", "video_overlay_opacity": 0.35, "tint_strength": 0.18,
             "music_volume": 0.8, "max_uses_per_row": 2, "max_video_bytes": 3000000,
-            "min_sign_font_px": 0, "words_per_line": 7}
+            "min_sign_font_px": 0, "words_per_line": 7, "image_border_px": 40}
 
 
 class RowError(Exception):
@@ -66,16 +66,13 @@ def record_use(res):
 
 
 # ---------------------------------------------------------------- الجدول
-def _norm_header(k):
-    k = " ".join((k or "").replace("\ufeff", "").split())
-    return re.sub(r"^علامة\s*(\d)$", r"علامة\1", k)
-
-
-EMPTY = {"—", "–", "-", "_", "ـ", "x", "null", "none", "n/a", "لا يوجد"}
+TABLE_EXT = {".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".ods", ".json"}
+REQUIRED = {"video": {"عنوان الفيديو", "علامة1"}, "image": {"نص الصورة"}}
+EMPTY = {"—", "–", "-", "_", "ـ", "x", "null", "none", "nan", "n/a", "لا يوجد"}
 
 
 def _clean(v):
-    v = " ".join((v or "").split())
+    v = " ".join(("" if v is None else str(v)).split())
     return "" if v.lower() in EMPTY else v
 
 
@@ -96,6 +93,11 @@ def search_phrases(query):
     return (good or parts)[:4]
 
 
+def _norm_header(k):
+    k = " ".join(str(k or "").replace("\ufeff", "").split())
+    return re.sub(r"^علامة\s*(\d)$", r"علامة\1", k)
+
+
 def _read_text(path):
     data = path.read_bytes()
     for enc in ("utf-8-sig", "cp1256"):
@@ -106,62 +108,58 @@ def _read_text(path):
     return data.decode("utf-8", errors="ignore")
 
 
-def candidates(csv_name, kind, key_fields):
-    """الصفوف بالترتيب: غير المستعملة أولا بترتيب الجدول، ثم المستعملة مرة بشكل عشوائي.
-    يدعم قراءة ملفات CSV و Excel (.xlsx, .xls) بأي اسم داخل مجلد data."""
-    data_dir = ROOT / "data"
-    stem = Path(csv_name).stem
-
-    # 1. البحث عن الملف بالاسم المطلوب بأي صيغة (csv, xlsx, xls)
-    possible_files = [
-        data_dir / csv_name,
-        data_dir / f"{stem}.xlsx",
-        data_dir / f"{stem}.xls",
-    ]
-    path = next((p for p in possible_files if p.exists()), None)
-
-    # 2. إذا لم يوجد بنفس الاسم، يأخذ أي ملف جدول متوفر في مجلد data
-    if not path and data_dir.exists():
-        all_tables = sorted(
-            list(data_dir.glob("*.csv")) +
-            list(data_dir.glob("*.xlsx")) +
-            list(data_dir.glob("*.xls"))
-        )
-        if all_tables:
-            path = all_tables[0]
-
-    if not path or not path.exists():
-        warn(f"لم يتم العثور على أي ملف جدول في مجلد data")
-        return []
-
-    raw_rows = []
-    # قراءة ملفات الإكسل
-    if path.suffix.lower() in (".xlsx", ".xls"):
-        try:
-            import openpyxl
-            wb = openpyxl.load_workbook(path, data_only=True)
-            ws = wb.active
-            rows_iter = ws.iter_rows(values_only=True)
-            headers = [str(h) if h is not None else "" for h in next(rows_iter, [])]
-            for r in rows_iter:
-                raw_rows.append(dict(zip(headers, [str(v) if v is not None else "" for v in r])))
-        except ImportError:
-            warn("مكتبة openpyxl غير مثبتة! أضف pip install openpyxl في ملف GitHub Actions")
-            return []
-        except Exception as e:
-            warn(f"خطأ أثناء قراءة ملف الإكسل {path.name}: {e}")
-            return []
-    # قراءة ملفات CSV
-    else:
+def _read_tables(path):
+    """يرجع قائمة جداول (كل جدول قائمة صفوف). ملفات Excel قد تحتوي عدة أوراق."""
+    ext = path.suffix.lower()
+    if ext in (".csv", ".tsv", ".txt"):
         text = _read_text(path)
-        first = text.split("\n", 1)[0]
-        delimiter = max(",;\t", key=first.count)
-        raw_rows = list(csv.DictReader(io.StringIO(text), delimiter=delimiter))
+        delimiter = max(",;\t|", key=text.split("\n", 1)[0].count)  # Excel قد يستعمل ; أو Tab
+        return [list(csv.DictReader(io.StringIO(text), delimiter=delimiter))]
+    if ext == ".json":
+        data = json.loads(_read_text(path))
+        if isinstance(data, dict):
+            data = next((v for v in data.values() if isinstance(v, list)), [])
+        return [[r for r in data if isinstance(r, dict)]]
+    import pandas as pd  # xlsx, xlsm, xls, ods
+    sheets = pd.read_excel(path, sheet_name=None, dtype=str, keep_default_na=False)
+    return [df.to_dict("records") for df in sheets.values()]
 
+
+def load_rows(kind):
+    """يقرأ كل جداول مجلد data (أي اسم وأي صيغة) ويأخذ التي أعمدتها تناسب النوع.
+    الملفات التي يبدأ اسمها بـ _ جداول تجريبية: تُستعمل فقط إذا لم يوجد غيرها."""
+    required = REQUIRED[kind]
+    files = sorted(p for p in (ROOT / "data").rglob("*")
+                   if p.is_file() and p.suffix.lower() in TABLE_EXT and not p.name.startswith(("~$", ".")))
+    for examples in (False, True):
+        rows = []
+        for p in files:
+            if p.name.startswith("_") != examples:
+                continue
+            try:
+                tables = _read_tables(p)
+            except Exception as e:
+                warn(f"تعذرت قراءة {p.name}: {type(e).__name__}")
+                continue
+            for table in tables:
+                clean = [{_norm_header(k): _clean(v) for k, v in r.items() if k is not None} for r in table]
+                if clean and required <= set(clean[0]):
+                    print(f"جدول {kind}: {p.name} ({len(clean)} صف)")
+                    rows += clean
+        if rows:
+            if examples:
+                warn("لم أجد جدولك في مجلد data فاستعملت الجدول التجريبي")
+            return rows
+    warn(f"لا يوجد جدول {kind} في مجلد data (الأعمدة المطلوبة: {' و'.join(sorted(required))})")
+    return []
+
+
+def candidates(kind, key_fields):
+    """الصفوف بالترتيب: غير المستعملة أولا بترتيب الجدول، ثم المستعملة مرة بشكل عشوائي.
+    الصف الذي بلغ الحد الأقصى (مرتان) لا يظهر."""
     counts, limit = history(kind)["rows"], int(CONFIG["max_uses_per_row"])
     fresh, reused, seen = [], [], set()
-    for raw in raw_rows:
-        row = {_norm_header(k): _clean(v) for k, v in raw.items() if k}
+    for row in load_rows(kind):
         joined = " ".join(row.get(k, "") for k in key_fields).strip()
         if not joined:
             continue
@@ -176,7 +174,6 @@ def candidates(csv_name, kind, key_fields):
             reused.append((row, key))
     random.shuffle(reused)
     return fresh + reused
-
 
 
 # ---------------------------------------------------------------- الشبكة
@@ -298,6 +295,27 @@ def gradient(w, h, path):
     return path
 
 
+def dominant_color(img):
+    """اللون الغالب في الصورة، مع تقوية بسيطة ليظهر الإطار بوضوح."""
+    small = img.convert("RGB").resize((64, 64))
+    q = small.quantize(colors=6)
+    pal = q.getpalette()
+    found = sorted(q.getcolors(), reverse=True)
+    hsv = None
+    for _, i in found:
+        cand = colorsys.rgb_to_hsv(*(x / 255 for x in pal[i * 3:i * 3 + 3]))
+        hsv = hsv or cand
+        if 0.18 < cand[2] < 0.95:
+            hsv = cand
+            break
+    h, s, v = hsv
+    return rgb(h, min(1.0, s * 1.25 + 0.05), min(0.9, max(0.45, v)))
+
+
+def lighten(color, amount=0.35):
+    return tuple(int(c + (255 - c) * amount) for c in color)
+
+
 def fetch_media(kind, query):
     """(معرف، مسار). تفضّل خلفية جديدة، ثم قديمة، ثم تدرجا لونيا ولا تفشل أبدا."""
     OUT.mkdir(exist_ok=True)
@@ -405,11 +423,19 @@ def layout(items, font_path, max_w, max_h):
     raise RowError("النص طويل جدا ولا يتسع، اختصره")
 
 
-def draw_block(img, block, cx, y, box):
+def split_label(text, max_words=6):
+    """'حقيقة نفسية : النص' -> ('حقيقة نفسية', 'النص'). بدون نقطتين يرجع (None, النص)."""
+    m = re.match(r"^\s*([^:：]{1,60}?)\s*[:：]\s*(.+)$", text, re.S)
+    if m and len(m.group(1).split()) <= max_words and m.group(2).strip():
+        return m.group(1).strip(), m.group(2).strip()
+    return None, text
+
+
+def draw_block(img, block, cx, y, box, radius=None):
     lines, f, lh, width, h, color = block
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((cx - width / 2 - 30, y, cx + width / 2 + 30, y + h),
-                        radius=random.choice([8, 24, 45]), fill=box)
+                        radius=radius or random.choice([8, 24, 45]), fill=box)
     for i, line in enumerate(lines):
         d.text((cx, y + 15 + lh * i + lh / 2), line, font=f, fill=color, anchor="mm",
                stroke_width=2, stroke_fill=(0, 0, 0, 220), **RTL)
