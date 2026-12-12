@@ -13,7 +13,8 @@ FONTS = {
     "Changa": "changa/Changa%5Bwght%5D.ttf", "Lalezar": "lalezar/Lalezar-Regular.ttf",
 }
 DEFAULTS = {"page_name": "", "video_overlay_opacity": 0.35, "tint_strength": 0.18,
-            "music_volume": 0.8, "max_uses_per_row": 2, "max_video_bytes": 3000000}
+            "music_volume": 0.8, "max_uses_per_row": 2, "max_video_bytes": 3000000,
+            "min_sign_font_px": 0, "words_per_line": 7}
 
 
 class RowError(Exception):
@@ -70,6 +71,31 @@ def _norm_header(k):
     return re.sub(r"^علامة\s*(\d)$", r"علامة\1", k)
 
 
+EMPTY = {"—", "–", "-", "_", "ـ", "x", "null", "none", "n/a", "لا يوجد"}
+
+
+def _clean(v):
+    v = " ".join((v or "").split())
+    return "" if v.lower() in EMPTY else v
+
+
+def strip_number(s):
+    """يزيل الترقيم الموجود في النص (1. أو 2- أو ٣)) حتى لا يتكرر مع ترقيم الفيديو."""
+    return re.sub(r"^\s*[\d٠-٩]+\s*[\.\-\):]\s*", "", s)
+
+
+STYLE_WORDS = set("low key cool warm tone mood moody dark dim light lighting dramatic cozy somber calm soft "
+                  "golden cold blue tense shadow background tranquil serene deep subtle strong bold".split())
+
+
+def search_phrases(query):
+    """كلمات البحث قد تكون عدة عبارات مفصولة بفواصل: نجرب كل عبارة وحدها، ونتجاهل عبارات الأجواء العامة."""
+    parts = [p.strip() for p in re.split(r"[,،;|]", query or "") if p.strip()]
+    good = [p for p in parts if not all(w.lower() in STYLE_WORDS for w in p.split())]
+    random.shuffle(good)
+    return (good or parts)[:4]
+
+
 def _read_text(path):
     data = path.read_bytes()
     for enc in ("utf-8-sig", "cp1256"):
@@ -93,7 +119,7 @@ def candidates(csv_name, kind, key_fields):
     counts, limit = history(kind)["rows"], int(CONFIG["max_uses_per_row"])
     fresh, reused, seen = [], [], set()
     for raw in csv.DictReader(io.StringIO(text), delimiter=delimiter):
-        row = {_norm_header(k): " ".join((v or "").split()) for k, v in raw.items() if k}
+        row = {_norm_header(k): _clean(v) for k, v in raw.items() if k}
         joined = " ".join(row.get(k, "") for k in key_fields).strip()
         if not joined:
             continue
@@ -234,7 +260,7 @@ def fetch_media(kind, query):
     OUT.mkdir(exist_ok=True)
     used = set(history(kind)["media"])
     sources, old = [pexels, pixabay], []
-    for q in dict.fromkeys([query or "nature", "nature landscape"]):
+    for q in dict.fromkeys([*search_phrases(query), "nature landscape"]):
         for page in (1, 2, 3):
             random.shuffle(sources)
             for source in sources:
@@ -307,7 +333,8 @@ def palette():
             "box": rgb((h + 0.5) % 1, 0.7, 0.18) + (175,)}
 
 
-def wrap(text, n=7):
+def wrap(text, n=None):
+    n = n or int(CONFIG.get("words_per_line", 7))
     w = text.split()
     return [" ".join(w[i:i + n]) for i in range(0, len(w), n)]
 
