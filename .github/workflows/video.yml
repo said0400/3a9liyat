@@ -6,7 +6,7 @@ on:
       publish:
         description: "انشر فعلا؟ (بدون تحديد = تجربة فقط)"
         type: boolean
-        default: false
+        default: true
   schedule:
     - cron: "0 18 * * *"   # بتوقيت UTC
 
