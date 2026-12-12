@@ -108,17 +108,59 @@ def _read_text(path):
 
 def candidates(csv_name, kind, key_fields):
     """الصفوف بالترتيب: غير المستعملة أولا بترتيب الجدول، ثم المستعملة مرة بشكل عشوائي.
-    الصف الذي بلغ الحد الأقصى (مرتان) لا يظهر."""
-    path = ROOT / "data" / csv_name
-    if not path.exists():
-        warn(f"الملف {csv_name} غير موجود")
+    يدعم قراءة ملفات CSV و Excel (.xlsx, .xls) بأي اسم داخل مجلد data."""
+    data_dir = ROOT / "data"
+    stem = Path(csv_name).stem
+
+    # 1. البحث عن الملف بالاسم المطلوب بأي صيغة (csv, xlsx, xls)
+    possible_files = [
+        data_dir / csv_name,
+        data_dir / f"{stem}.xlsx",
+        data_dir / f"{stem}.xls",
+    ]
+    path = next((p for p in possible_files if p.exists()), None)
+
+    # 2. إذا لم يوجد بنفس الاسم، يأخذ أي ملف جدول متوفر في مجلد data
+    if not path and data_dir.exists():
+        all_tables = sorted(
+            list(data_dir.glob("*.csv")) +
+            list(data_dir.glob("*.xlsx")) +
+            list(data_dir.glob("*.xls"))
+        )
+        if all_tables:
+            path = all_tables[0]
+
+    if not path or not path.exists():
+        warn(f"لم يتم العثور على أي ملف جدول في مجلد data")
         return []
-    text = _read_text(path)
-    first = text.split("\n", 1)[0]
-    delimiter = max(",;\t", key=first.count)  # Excel قد يستعمل ; أو Tab
+
+    raw_rows = []
+    # قراءة ملفات الإكسل
+    if path.suffix.lower() in (".xlsx", ".xls"):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(path, data_only=True)
+            ws = wb.active
+            rows_iter = ws.iter_rows(values_only=True)
+            headers = [str(h) if h is not None else "" for h in next(rows_iter, [])]
+            for r in rows_iter:
+                raw_rows.append(dict(zip(headers, [str(v) if v is not None else "" for v in r])))
+        except ImportError:
+            warn("مكتبة openpyxl غير مثبتة! أضف pip install openpyxl في ملف GitHub Actions")
+            return []
+        except Exception as e:
+            warn(f"خطأ أثناء قراءة ملف الإكسل {path.name}: {e}")
+            return []
+    # قراءة ملفات CSV
+    else:
+        text = _read_text(path)
+        first = text.split("\n", 1)[0]
+        delimiter = max(",;\t", key=first.count)
+        raw_rows = list(csv.DictReader(io.StringIO(text), delimiter=delimiter))
+
     counts, limit = history(kind)["rows"], int(CONFIG["max_uses_per_row"])
     fresh, reused, seen = [], [], set()
-    for raw in csv.DictReader(io.StringIO(text), delimiter=delimiter):
+    for raw in raw_rows:
         row = {_norm_header(k): _clean(v) for k, v in raw.items() if k}
         joined = " ".join(row.get(k, "") for k in key_fields).strip()
         if not joined:
@@ -134,6 +176,7 @@ def candidates(csv_name, kind, key_fields):
             reused.append((row, key))
     random.shuffle(reused)
     return fresh + reused
+
 
 
 # ---------------------------------------------------------------- الشبكة
