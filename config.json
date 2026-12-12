@@ -5,7 +5,8 @@
   "music_volume": 0.8,
   "max_uses_per_row": 2,
   "max_video_bytes": 3000000,
-  "min_sign_font_px": 0,
+  "min_sign_font_px": 38,
   "words_per_line": 7,
-  "image_border_px": 40
+  "image_border_px": 40,
+  "tint_mode": "random"
 }
