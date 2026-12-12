@@ -14,7 +14,8 @@ FONTS = {
 }
 DEFAULTS = {"page_name": "", "video_overlay_opacity": 0.35, "tint_strength": 0.18,
             "music_volume": 0.8, "max_uses_per_row": 2, "max_video_bytes": 3000000,
-            "min_sign_font_px": 0, "words_per_line": 7, "image_border_px": 40}
+            "min_sign_font_px": 38, "words_per_line": 7, "image_border_px": 40,
+            "tint_mode": "random"}
 
 
 class RowError(Exception):
@@ -400,27 +401,46 @@ def wrap(text, n=None):
     return [" ".join(w[i:i + n]) for i in range(0, len(w), n)]
 
 
+def wrap_fit(text, f, draw, max_w, n):
+    """يلف النص: 7 كلمات كحد أقصى في السطر، وينزل سطرا جديدا إذا ضاق العرض."""
+    lines, cur = [], []
+    for w in text.split():
+        if cur and (len(cur) >= n or draw.textlength(" ".join(cur + [w]), font=f, **RTL) > max_w):
+            lines.append(" ".join(cur))
+            cur = [w]
+        else:
+            cur.append(w)
+    return lines + [" ".join(cur)] if cur else lines
+
+
 def layout(items, font_path, max_w, max_h):
-    """items = [(النص، الحجم، اللون)]. يصغر الخط حتى يتسع كل شيء، وإلا يرفض الصف."""
+    """items = [(النص، الحجم، اللون[، أدنى حجم بالبكسل])].
+    يصغر الخط حتى يتسع كل شيء. العنصر الذي له أدنى حجم لا ينزل عنه أبدا: يزيد عدد الأسطر بدل تصغير الخط،
+    وإذا لم يتسع حتى بالحجم الأدنى يُرفض الصف."""
     draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    items = [(*it, 0) if len(it) == 3 else tuple(it) for it in items]
+    lowest = min((mp / size if mp else 0.3) for _, size, _, mp in items)
+    n = int(CONFIG.get("words_per_line", 7))
     scale = 1.0
-    while scale > 0.3:
+    while True:
         blocks, total, fits = [], 0, True
-        for text, size, color in items:
-            lines = wrap(text)
+        for text, size, color, mp in items:
+            f = font(font_path, max(mp or 10, int(size * scale)))
+            lines = wrap_fit(text, f, draw, max_w - 60, n) if mp else wrap(text, n)
             if not lines:
                 raise RowError("نص فارغ")
-            f = font(font_path, max(10, int(size * scale)))
-            lh = int(f.size * 1.65)
+            lh = int(f.size * (1.5 if mp else 1.65))
             width = max(draw.textlength(l, font=f, **RTL) for l in lines)
             fits &= width <= max_w - 60
-            h = lh * len(lines) + 30
+            h = lh * len(lines) + (22 if mp else 30)
             blocks.append((lines, f, lh, width, h, color))
-            total += h + 28
+            total += h + (20 if mp else 28)
         if fits and total <= max_h:
             return blocks, total
-        scale -= 0.04
-    raise RowError("النص طويل جدا ولا يتسع، اختصره")
+        if scale <= lowest + 1e-9:
+            break
+        scale = max(lowest, scale - 0.03)
+    raise RowError("النص طويل جدا ولا يتسع حتى بأدنى حجم خط، اختصره")
 
 
 def split_label(text, max_words=6):
@@ -436,8 +456,9 @@ def draw_block(img, block, cx, y, box, radius=None):
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((cx - width / 2 - 30, y, cx + width / 2 + 30, y + h),
                         radius=radius or random.choice([8, 24, 45]), fill=box)
+    top = (h - lh * len(lines)) / 2
     for i, line in enumerate(lines):
-        d.text((cx, y + 15 + lh * i + lh / 2), line, font=f, fill=color, anchor="mm",
+        d.text((cx, y + top + lh * i + lh / 2), line, font=f, fill=color, anchor="mm",
                stroke_width=2, stroke_fill=(0, 0, 0, 220), **RTL)
 
 
