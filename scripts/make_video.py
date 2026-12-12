@@ -15,22 +15,18 @@ def render_layers(row, signs):
     if not title:
         raise c.RowError("عنوان الفيديو فارغ")
     font, pal = c.random_font(), c.palette()
-    items = [(title, 78, pal["accent"])] + [(f"{i}. {s}", 58, pal["text"]) for i, s in enumerate(signs, 1)]
-    # هوامش جانبية 150 وسفلية 420 لتفادي أزرار ريلز وتيك توك
-    blocks, total = c.layout(items, font, 780, 1230)
-    px = blocks[1][1].size
-    if px < 40:
-        c.warn(f"النص كثير: حجم خط العلامات {px} بكسل فقط (المقروء 40 فأكثر). اختصر كل علامة إلى 6 كلمات تقريباً")
-    if px < int(c.CONFIG.get("min_sign_font_px", 0)):
-        raise c.RowError(f"الخط صغير ({px} بكسل)")
-    # قريب من منتصف الشاشة مع بقاء النص داخل المنطقة الآمنة (250 إلى 1500)
-    y = max(250, min((H - total) // 2 - 30 + random.randint(-25, 25), 1500 - total))
+    floor = int(c.CONFIG.get("min_sign_font_px", 38))  # لا ينزل خط العلامات عنه أبدا
+    items = [(title, 78, pal["accent"], 40)] + [(f"{i}. {s}", 58, pal["text"], floor) for i, s in enumerate(signs, 1)]
+    # هوامش جانبية 150، ومن الارتفاع 170 إلى 1620 لتفادي واجهة ريلز وتيك توك
+    blocks, total = c.layout(items, font, 780, 1450)
+    # قريب من المنتصف، ويملأ المساحة العلوية والسفلية إذا طال النص
+    y = max(170, min((H - total) // 2 - 30 + random.randint(-25, 25), 1620 - total))
     c.OUT.mkdir(exist_ok=True)
     paths = []
     for i, block in enumerate(blocks):
         img = Image.new("RGBA", (W, H))
         c.draw_block(img, block, W // 2, y, pal["box"])
-        y += block[4] + 28
+        y += block[4] + 20
         paths.append(c.OUT / f"layer{i}.png")
         img.save(paths[-1])
     outro = [(row.get("نص الختام") or "أيها تنقصك؟ أعد المشاهدة", 82, pal["accent"])]
@@ -74,6 +70,26 @@ def background(safe, query, total):
     return mid, [*pre, "-i", str(path)], speed
 
 
+def make_tint():
+    """طبقة لون: أحمر أو أزرق أو الاثنان ممزوجان بتدرج ناعم في الوسط دون أي خط فاصل."""
+    mode = c.CONFIG.get("tint_mode", "random")
+    if mode not in ("red", "blue", "blend"):
+        mode = random.choice(["red", "blue", "blend"])
+    red, blue = (192, 21, 47), (21, 70, 192)
+    top, bottom = {"red": (red, red), "blue": (blue, blue)}.get(mode, random.choice([(red, blue), (blue, red)]))
+    col = Image.new("RGB", (1, H))
+    for y in range(H):
+        u = min(1.0, max(0.0, (y / (H - 1) - 0.15) / 0.7))
+        m = u * u * (3 - 2 * u)  # انتقال ناعم يبدأ عند 15% وينتهي عند 85% من الارتفاع
+        col.putpixel((0, y), tuple(round(a + (b - a) * m) for a, b in zip(top, bottom)))
+    img = col.resize((W, H), Image.NEAREST).convert("RGBA")
+    img.putalpha(int(255 * c.CONFIG["tint_strength"]))
+    c.OUT.mkdir(exist_ok=True)
+    path = c.OUT / "tint.png"
+    img.save(path)
+    return path
+
+
 def motion(total, speed):
     n = int(total * FPS)
     cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
@@ -83,14 +99,10 @@ def motion(total, speed):
         ("1.14", f"(iw-iw/zoom)*on/{n}", cy),  # تحريك أفقي
         ("1.14", cx, f"(ih-ih/zoom)*on/{n}"),  # تحريك عمودي
     ])
-    s = c.CONFIG["tint_strength"]
-    box = lambda col, top="0", h="ih": f"drawbox=x=0:y={top}:w=iw:h={h}:color={col}:t=fill"
-    red, blue = f"0xc0152f@{s}", f"0x1546c0@{s}"
-    tint = random.choice([box(red), box(blue), box(red, h="ih/2") + "," + box(blue, "ih/2", "ih/2")])
     return (f"setpts=(PTS-STARTPTS)/{speed:.3f},fps={FPS},"
             f"scale=1620:2880:force_original_aspect_ratio=increase,crop=1620:2880,"
             f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={FPS},"
-            f"{tint},{box('black@0.22')},setsar=1")
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=black@0.22:t=fill,setsar=1")
 
 
 def pick_music():
@@ -164,7 +176,9 @@ def build(row, key, signs, layers, safe):
     total = DURATIONS[len(signs)]
     switch = total - OUTRO
     mid, inputs, speed = background(safe, row.get("كلمات البحث"), total)
-    filters, n, last = [f"[0:v]{motion(total, speed)}[base]"], 1, "base"
+    inputs += ["-loop", "1", "-framerate", str(FPS), "-t", str(total), "-i", str(make_tint())]
+    filters = [f"[0:v]{motion(total, speed)}[bg]", "[1:v]format=rgba[tint]", "[bg][tint]overlay[base]"]
+    n, last = 2, "base"
 
     overlay = None if safe else pick_overlay()
     if overlay:
