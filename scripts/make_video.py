@@ -23,7 +23,8 @@ def render_layers(row, signs):
         c.warn(f"النص كثير: حجم خط العلامات {px} بكسل فقط (المقروء 40 فأكثر). اختصر كل علامة إلى 6 كلمات تقريباً")
     if px < int(c.CONFIG.get("min_sign_font_px", 0)):
         raise c.RowError(f"الخط صغير ({px} بكسل)")
-    y = 250 + random.choice([0, (1230 - total) // 2])
+    # قريب من منتصف الشاشة مع بقاء النص داخل المنطقة الآمنة (250 إلى 1500)
+    y = max(250, min((H - total) // 2 - 30 + random.randint(-25, 25), 1500 - total))
     c.OUT.mkdir(exist_ok=True)
     paths = []
     for i, block in enumerate(blocks):
@@ -36,7 +37,7 @@ def render_layers(row, signs):
     if c.CONFIG.get("page_name"):
         outro.append((c.CONFIG["page_name"], 44, pal["text"]))
     blocks, total = c.layout(outro, font, 780, 900)
-    img, y = Image.new("RGBA", (W, H)), (H - total) // 2 - 100
+    img, y = Image.new("RGBA", (W, H)), (H - total) // 2 - 40
     for block in blocks:
         c.draw_block(img, block, W // 2, y, pal["box"])
         y += block[4] + 28
@@ -216,7 +217,7 @@ def build(row, key, signs, layers, safe):
 
 
 def main():
-    rows = c.candidates("videos.csv", "video", KEYS)
+    rows = c.candidates("video", KEYS)
     if not rows:
         c.warn("لا توجد صفوف متاحة: كل الصفوف بلغت الحد الأقصى. أضف صفوفا جديدة إلى data/videos.csv")
         return 0
