@@ -6,5 +6,6 @@
   "max_uses_per_row": 2,
   "max_video_bytes": 3000000,
   "min_sign_font_px": 0,
-  "words_per_line": 7
+  "words_per_line": 7,
+  "image_border_px": 40
 }
