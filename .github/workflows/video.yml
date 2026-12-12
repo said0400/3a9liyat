@@ -1,0 +1,79 @@
+name: Make Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "انشر فعلا؟ (بدون تحديد = تجربة فقط)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 18 * * *"   # بتوقيت UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: video
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y ffmpeg libfribidi0 libraqm0 && break
+            sleep 15
+          done
+          pip install --retries 5 -r requirements.txt
+          ffmpeg -version | head -1
+
+      - name: Generate
+        id: gen
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          python scripts/make_video.py
+          if [ -f out/result.json ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Preview
+        if: steps.gen.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: video-preview
+          path: out/video.mp4
+          if-no-files-found: warn
+
+      - name: Publish
+        if: steps.gen.outputs.ready == 'true' && env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAKE_WEBHOOK: ${{ secrets.MAKE_WEBHOOK_VIDEO }}
+        run: python scripts/publish.py
+
+      - name: Save history
+        if: steps.gen.outputs.ready == 'true' && env.PUBLISH == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history/video.json
+          git diff --cached --quiet || git commit -m "history: video"
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            sleep 5
+          done
+          exit 1
