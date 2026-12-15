@@ -7,7 +7,8 @@
   "bdf543a5302d0c9ff6c80c556b8fff65f7b10fbbb8a71ecfbfdd069594ac7f3d": 1,
   "254fceb4f8b92a34fae27ef9bc705ac8317331d2e2be419ba842e10ddd378ca0": 1,
   "fa7f815c21dcc2c1ca24f813dbebba8b9a21c424facb63cb2c9a1c86bc2c993d": 1,
-  "b1fad00e70736f92dd1741edcebb190dc170c723eba084176b688559384ba9c7": 1
+  "b1fad00e70736f92dd1741edcebb190dc170c723eba084176b688559384ba9c7": 1,
+  "e3ec72ba8b541f5df2517c54982c1dd0e253ac4990e03c65ea4f3b33b0f54d59": 1
  },
  "media": [
   "pixabay-202368",
@@ -17,7 +18,8 @@
   "pixabay-41126",
   "pexels-6492169",
   "pixabay-382582",
-  "pixabay-124871"
+  "pixabay-124871",
+  "pexels-12768025"
  ],
  "music": [
   "music12.mp3",
@@ -27,6 +29,7 @@
   "music5.mp3",
   "music7.mp3",
   "music8.mp3",
-  "music11.mp3"
+  "music11.mp3",
+  "music13.mp3"
  ]
 }
